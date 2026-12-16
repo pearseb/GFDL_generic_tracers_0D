@@ -58,3 +58,25 @@ Fortran is outstanding. Review diffs after upstream changes, especially new
 control flow, array indexing, integer arithmetic, precision and conditional
 initialisation. The translator targets these three files and assumes their
 current loop structure. It does not implement general Fortran semantics.
+
+## Tracers and tendency terms
+
+```python
+updated, diag = lite.step(state, env, params, dt=1800.)
+print(updated["fe"], diag["zooexcrphyfe"])
+print(diag["fe_p_expl"], diag["fe_k_loss"])
+```
+
+The first dictionary contains end-of-step tracer concentrations. The second
+includes WOMBAT fields and named local variables that feed tracer updates,
+including indirect dependencies. The converter follows assignments, so new
+local terms enter the output on regeneration. Parameters and environmental
+inputs remain in their input dictionaries. A local name that collides with
+a WOMBAT diagnostic gets the prefix `local_`.
+
+Local values reflect the last assignment in the step. A local that never ran
+is NaN. For shared `p_expl` and `k_loss` use the tracer-specific snapshots
+(e.g. `phy_p_expl` and `fe_k_loss`). The unqualified names retain only the
+last calculation. To reconstruct a budget over multiple ecosystem substeps,
+record each substep separately. Only the existing accumulated rates such
+as `npp3d` are timestep means.

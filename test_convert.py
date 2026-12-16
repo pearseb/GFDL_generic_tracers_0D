@@ -1,8 +1,9 @@
 """Smoke tests after running convert.py. No external Python dependencies."""
+import ast
 import math
 import unittest
 
-from convert import expression, statements
+from convert import expression, statements, tendency_terms
 from wombat0d import lite, mid, full
 
 
@@ -36,7 +37,9 @@ class TestConversion(unittest.TestCase):
                 self.assertEqual(state.keys(), result.keys())
                 self.assertNotEqual(result["phy"], state["phy"])
                 self.assertTrue(all(map(math.isfinite, result.values())))
-                self.assertTrue(all(map(math.isfinite, diag.values())))
+                # The two-ligand branch is inactive by default.
+                inactive = {"fe3", "fel1_mid", "fel2_mid", "inv1", "inv2"}
+                self.assertEqual({k for k, v in diag.items() if not math.isfinite(v)}, inactive)
                 first, d1 = model.step(state, env, model.params, 900.)
                 second, d2 = model.step(first, env, model.params, 900.)
                 self.assertEqual(result, second)
@@ -54,3 +57,23 @@ class TestConversion(unittest.TestCase):
                             self.assertTrue(all(map(math.isfinite, state.values())))
                             if i == 0:
                                 self.assertEqual(diag["npp3d"] > 0, light > 0)
+
+    def test_new_tendency_term(self):
+        tree = ast.parse("new_flux = 1\nother = 2\np_expl = new_flux\ntr_fe = tr_fe + dtsb * p_expl")
+        self.assertEqual(tendency_terms(tree), {"new_flux", "p_expl"})
+
+    def test_iron_terms(self):
+        for model in lite, mid, full:
+            with self.subTest(model=model.__name__):
+                state = initial(model)
+                params = model.params
+                result, diag = model.step(state, env, params, 900.)
+                excretion = (diag["zoograzphy"] * state["phyfe"] / state["phy"]
+                             * params["zooFeingest"] * (1 - params["zooFeassim"]))
+                self.assertGreater(excretion, 0.)
+                self.assertTrue(math.isclose(diag["zooexcrphyfe"], excretion))
+                fe = (state["fe"] + 900. * diag["fe_p_expl"]) / (1 + 900. * diag["fe_k_loss"])
+                self.assertEqual(result["fe"], fe)
+                _, last = model.step(result, env, params, 900.)
+                _, both = model.step(state, env, params, 1800.)
+                self.assertEqual(last["zooexcrphyfe"], both["zooexcrphyfe"])

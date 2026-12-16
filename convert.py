@@ -124,6 +124,26 @@ def translate(lines):
     return "\n".join(body)
 
 
+def tendency_terms(tree):
+    """Follow tracer updates back through intermediate calculations."""
+    dependencies = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            reads = {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}
+            for target in node.targets:
+                # Include every branch and every use of shared temporaries.
+                dependencies.setdefault(target.id, set()).update(reads)
+
+    pending = [name for name in dependencies if name.startswith("tr_")]
+    seen = set()
+    while pending:
+        name = pending.pop()
+        if name not in seen:
+            seen.add(name)
+            pending.extend((dependencies[name] & dependencies.keys()) - seen)
+    return {n for n in seen if not n.startswith(("tr_", "w_"))}
+
+
 def generate(path):
     lines = path.read_text().splitlines()
     params, tracers, optional, sediments = registrations(lines)
@@ -155,12 +175,13 @@ def generate(path):
     totals = re.findall(r"^\s*wombat%(\w+)\(i,j,k\)\s*=\s*rdtts\s*\*",
                         "\n".join(lines).lower(), re.M)
     fields = sorted(n for n in assigned if n.startswith("w_"))
+    terms = sorted(tendency_terms(tree))
     state = sorted(n for n in inputs | assigned if n.startswith("tr_"))
     env = sorted(inputs - params.keys() - set(state))
     print(f"{path.name} -> {len(params)} parameters and switches, {len(tracers)} tracers")
     out = [f"# Generated from {path.name} by convert.py",
            f"# SHA256 {hashlib.sha256(path.read_bytes()).hexdigest()}",
-           "from math import exp, floor, log, log10, sqrt, tanh", "", "params = {"]
+           "from math import exp, floor, log, log10, nan, sqrt, tanh", "", "params = {"]
     for key, value in params.values():
         out.append(f"    {key!r}: {value},")
     out += ["}", "", "tracers = {"]
@@ -187,7 +208,20 @@ def generate(path):
             out.append(f"    {name} = {initial[name]}")
     out += ["", "    ts_npzd = max(1, floor(dt / params['dt_npzd'] + 0.5))",
             "    dtsb = dt / ts_npzd", "    for tn in range(1, ts_npzd + 1):"]
-    out.extend("        " + line for line in body.splitlines())
+    # Save the explicit and implicit coefficients before the next tracer
+    # reuses their names. These blocks end with a tracer assignment.
+    coefficients = set()
+    for line in body.splitlines():
+        name = line.split("=", 1)[0].strip()
+        if name in {"p_expl", "k_loss"}:
+            coefficients.add(name)
+        if name in state and coefficients:
+            for key in sorted(coefficients):
+                snapshot = f"{name[3:]}_{key}"
+                out.append(f"        {snapshot} = {key}")
+                terms.append(snapshot)
+            coefficients.clear()
+        out.append("        " + line)
     out.append("")
     out.extend(f"    w_{key} = (1.0 / dt) * w_{key}" for key in totals)
     out += ["", "    updated = tracers.copy()"]
@@ -200,7 +234,14 @@ def generate(path):
     out += ["    values = locals()", "    fields = ("]
     out.extend(f"        {n!r}," for n in fields)
     out += ["    )",
-            "    return updated, {n[2:]: values[n] for n in fields if n in values}"]
+            "    diagnostics = {n[2:]: values[n] for n in fields if n in values}",
+            "    # Local intermediates from the last ecosystem substep"]
+    out.append("    terms = (")
+    out.extend(f"        {name!r}," for name in terms)
+    out += ["    )", "    for name in terms:",
+            "        key = 'local_' + name if name in diagnostics else name",
+            "        diagnostics[key] = values.get(name, nan)"]
+    out.append("    return updated, diagnostics")
     source = "\n".join(out) + "\n"
     compile(source, path.name, "exec")
     return source
