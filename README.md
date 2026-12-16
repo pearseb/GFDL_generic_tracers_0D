@@ -1,144 +1,150 @@
-# wombat0d
+# WOMBAT in a single box
 
-Generate readable Python for the local ecosystem reactions in WOMBAT-lite,
-WOMBAT-mid and WOMBAT-full. The converter and generated steps use Python 3.10+ and its
-standard library. Run from the project root with a trusted local checkout of
-[ACCESS-NRI/GFDL-generic-tracers](https://github.com/ACCESS-NRI/GFDL-generic-tracers).
+Run WOMBAT-lite, mid or full in one water parcel. The [notebook](run_wombat.ipynb)
+starts with a seven-day WOMBAT-full experiment, a day–night light cycle and
+dynamic carbonate chemistry. The initial conditions are synthetic.
 
-## Run a box experiment
+## Quick start
 
-Place this repository, GFDL-generic-tracers and mocsy side by side.
-Install GNU Fortran (tested with gfortran 14 on Linux). From this repository run
+### 1. Install the tools
+
+Use Git, Python 3.10+ with `venv` and GNU Fortran. If needed, install them
+with the command for your platform.
+
+- **Ubuntu 22.04+** — `sudo apt update && sudo apt install git python3 python3-venv gfortran`
+- **macOS with Homebrew** — `brew install git python gcc`
+
+Tested on Linux with Python 3.12 and gfortran 14.
+
+### 2. Download the three repositories and install Python packages
+
+Start in a parent directory for all three repositories. Skip existing clones
+and check that MOCSY is on `gtracers`.
 
 ```sh
-git clone --branch gtracers https://github.com/ACCESS-NRI/mocsy.git ../mocsy
+git clone https://github.com/pearseb/GFDL_generic_tracers_0D.git
+git clone https://github.com/ACCESS-NRI/GFDL-generic-tracers.git
+git clone --branch gtracers https://github.com/ACCESS-NRI/mocsy.git
+
+python3 -m venv .venv-wombat
+source .venv-wombat/bin/activate
+cd GFDL_generic_tracers_0D
 python -m pip install -r requirements.txt
+```
+
+### 3. Run the example
+
+```sh
+python convert.py ../GFDL-generic-tracers
 python -m wombat0d.mocsy ../mocsy
 jupyter lab run_wombat.ipynb
 ```
 
-[run_wombat.ipynb](run_wombat.ipynb) generates missing modules and runs a
-seven-day WOMBAT-full example. Edit the source path if needed. Change
-`model = full` to `mid` or `lite` and rerun from section 1. The example
-includes plots and optional NetCDF export.
+In JupyterLab choose **Run → Run All Cells**. If prompted, use the Python
+kernel from `.venv-wombat`. Section 5 should show an xarray dataset named
+`ds` with **337 time points** (the initial state and 336 half-hour steps).
+Sections 6 and 7 plot biology, iron and carbonate chemistry. Section 8 saves
+NetCDF when you uncomment the export line.
 
-The shared `run(model, tracers, env, params, dt, nsteps, diagnostics="all")`
-returns an xarray Dataset with time in days. Pass a list to keep selected
-diagnostics or an empty list for tracers only. Each forcing is a scalar or
-an array of nsteps values. Row zero stores the initial state with undefined
-reaction rates. Later rows pair each end state with the preceding interval.
+**Next session** — From inside `GFDL_generic_tracers_0D`, run these two commands.
+
+```sh
+source ../.venv-wombat/bin/activate
+jupyter lab run_wombat.ipynb
+```
+
+## Configure an experiment
+
+| Notebook section | What to change |
+| --- | --- |
+| 1. Model and duration | Set `model = lite`, `mid` or `full`. Set `dt` in seconds and `nsteps` in intervals. |
+| 2. Tracers | Edit `initial` in mol/kg, with alkalinity in eq/kg. Each model selects its own tracers. |
+| 3. Forcing | Supply constants or arrays of length `nsteps`. Light is prescribed at the cell and mixed-layer scales. |
+| 4. Parameters | Override the copied Fortran defaults in `params`. Parameter keys are case-sensitive. |
+| 5. Output | Use `'all'`, a list of reaction diagnostics or `[]`. Tracers and dynamic carbonate variables are always saved. |
+
+Rerun from the first edited cell through the end. Changing models requires
+rerunning from section 1 to refresh the tracers and parameters.
+
+## Read the output
+
+`run()` advances the state and returns an xarray Dataset. Time is in days.
+The notebook enables `carbonate=True`. The Python API defaults to prescribed
+chemistry for existing scripts.
+
+```python
+# With the inputs defined in notebook sections 1–4
+ds = run(model, tracers, env, params, dt, nsteps,
+         diagnostics=['npp3d', 'zooexcrphyfe'], carbonate=True)
+ds[['fe', 'ph', 'pco2']].isel(time=[0, -1]).to_dataframe()
+```
+
+- Tracers are concentrations at the saved time. Reaction diagnostics at day
+  zero are undefined. Later rows describe the preceding interval.
+- Accumulated rates such as `npp3d` are interval means. Local terms such as
+  `zooexcrphyfe` retain their last assignment. A local that never ran is NaN.
+  To inspect each substep, run with `dt = params['dt_npzd']` and adjust the
+  forcing and step count. This also refreshes carbonate chemistry more often.
+- The converter follows dependencies in tracer updates. A local that shares
+  a WOMBAT diagnostic name gets a `local_` prefix. Use `fe_p_expl` and
+  `fe_k_loss` for iron because other tracers reuse `p_expl` and `k_loss`.
+
+For a single step, `updated, diag = model.step(tracers, env, params, dt)`
+returns two dictionaries. This lower-level call requires all entries in
+`model.required_inputs`, including five prescribed carbonate fields.
+See [test_convert.py](test_convert.py) for a complete example.
 
 ## Carbonate chemistry
 
-The notebook uses `run(..., carbonate=True)`. The default for existing Python
-scripts remains `carbonate=False` with prescribed fields. Direct `model.step`
-calls still take five prescribed fields. The optional solver calls the actual
-[ACCESS-NRI MOCSY source](https://github.com/ACCESS-NRI/mocsy/tree/ff8fe8cfe76e0a27a439972b4885e2782a0d579a)
-through a small Fortran interface. The notebook builds the library if absent.
-After changing MOCSY, rerun the build command and restart the kernel. Set
-`FC` to a GNU Fortran executable if needed.
+[The Python interface](wombat0d/mocsy.py) calls the compiled
+[ACCESS-NRI MOCSY solver](https://github.com/ACCESS-NRI/mocsy/tree/ff8fe8cfe76e0a27a439972b4885e2782a0d579a)
+before each outer step. CO₂*, carbonate, total hydrogen and both saturation
+states feed the ecosystem substeps. The solver uses the current state and
+upcoming forcing. The last row uses the final interval's forcing.
 
 ```python
 from wombat0d import mocsy
 
 carbon = mocsy.calculate(temp=8., salt=34.5, depth=10., dic=2150e-6,
                          alk=2300e-6, sil=15e-6, phos=25e-6/16)
-print(carbon["ph"], carbon["pco2"], carbon["omega_ara"])
+print(carbon['ph'], carbon['pco2'], carbon['omega_ara'])
 ```
 
-Following [the FMS defaults](https://github.com/ACCESS-NRI/GFDL-generic-tracers/blob/main/generic_tracers/FMS_ocmip2_co2calc.F90),
-the interface uses potential temperature, practical salinity, concentrations
-in mol/kg (alkalinity in eq/kg), depth in metres, L10 boron, M10 dissociation
-constants, DG fluoride and in situ gas corrections. pCO₂ and fCO₂ are in
-µatm at depth. Latitude defaults to 30°N and atmospheric pressure to 1 atm.
-The driver uses w_zw, NO₃/16 for phosphate, and sil or lite's sio2_surf.
+The [FMS defaults](https://github.com/ACCESS-NRI/GFDL-generic-tracers/blob/main/generic_tracers/FMS_ocmip2_co2calc.F90)
+use potential temperature, practical salinity, L10 boron, M10 dissociation
+constants, DG fluoride and in situ gas corrections. See notebook section 7
+for phosphate, silicate, depth and output conventions.
 
-The solver runs before each outer step. CO₂*, carbonate, total hydrogen
-and both saturation states feed the reactions throughout its substeps.
-All 13 carbonate variables are retained even with a reduced reaction list.
-Each row uses that state's concentrations and the upcoming forcing. The
-final state uses the last forcing. MOCSY bicarbonate is hco3. The original
-reaction estimate is local_hco3 in dynamic mode. Carbonate speciation
-does not itself change DIC or alkalinity or introduce air–sea exchange.
+The reference case gives pH ≈ 7.993 and pCO₂ ≈ 463.8 µatm. MOCSY's three
+carbon species sum to about 0.00019 µmol/kg above the supplied DIC here.
+The interface preserves these values.
 
-The reference test uses a direct call to vars. Its three carbon species sum
-to about 0.00019 µmol/kg above the supplied 2150 µmol/kg DIC. We retain the
-solver values without renormalising them.
+## Update or troubleshoot
 
-## Generate and test from the terminal
+Run commands from this repository with the environment active.
 
-```sh
-python convert.py ../GFDL-generic-tracers
-python -m unittest -v
-```
+| Situation | Action |
+| --- | --- |
+| Changed WOMBAT Fortran or switched branches | Run `python convert.py ../GFDL-generic-tracers`. Restart the kernel and run all cells. |
+| Changed MOCSY or moved to another machine | Run `python -m wombat0d.mocsy ../mocsy`. Restart the kernel. |
+| Different checkout locations | Replace the paths in the commands and the notebook setup cell. |
+| Compiler has a versioned name | Set `export FC=gfortran-14` using the executable installed on your system before building. |
+| Import fails | Check the working directory and kernel with `Path.cwd()` and `sys.executable` in the notebook. |
+| Check the installation | Run `python -m unittest -v` after generation and compilation. MOCSY tests skip if the library is absent. |
 
-The source argument can also point directly to generic_tracers. Regenerate
-after changing branches or editing Fortran. Restart a running notebook kernel
-after regenerating. Generated modules are ignored by Git. Each records the
-source file's SHA256. Use --output to write to a separate directory for comparison.
-
-## One local timestep
-
-```python
-from wombat0d import lite
-from test_convert import initial, env  # synthetic example only
-
-state = initial(lite)
-params = lite.params.copy()
-params['dt_npzd'] = 900.
-for i in range(48):
-    state, diag = lite.step(state, env, params, dt=1800.)
-print(state['phy'], diag['npp3d'])
-```
-
-The tracer dictionary is a zero template in native units. Supply appropriate
-initial concentrations. Parameter keys retain registration spelling. The
-optional dicr tracer requires an initial value when do_tracer_dicr is enabled.
-Preformed dicp passes through unchanged. Sediment inventories are listed separately.
-
-Inspect lite.required_inputs or the corresponding mid or full list.
-The w_ prefix denotes a WOMBAT field, tr_ a tracer and unprefixed names local
-variables in generated equations. Supply temperature, salinity, mixed layer
-depth, grid depths, local and mixed-layer light, and carbonate fields as used
-at the start of the Fortran ecosystem loop. Use the same native units and
-depth conventions. The synthetic inputs only exercise the code.
+The notebook generates missing files automatically. It does not detect
+upstream edits. Generated Python modules record the Fortran source SHA256
+and are ignored by Git. Use `convert.py --output` with another directory to
+compare versions. Save the three Git revisions with your experiment.
 
 ## Scientific scope
 
-The converter reads registrations, selected setup equations, field resets
-and the inner spatial loop up to the elemental budget checks. It applies
-ecosystem subcycling to a single wet cell. Returned diagnostics include
-intermediate fields and the timestep means of accumulated production and
-iron rates. Other fields generally reflect the last substep.
+The converter translates local ecosystem reactions and subcycling for one
+wet cell. It omits vertical light attenuation, transport, sediment exchange,
+air–sea fluxes and post-loop tracer adjustments. Optional `dicr` requires an
+initial value when enabled. Preformed `dicp` passes through unchanged.
 
-Light attenuation, transport, coupling, sediment processes,
-and post-loop tracer changes remain outside this prototype.
-Light is prescribed. Carbonate chemistry is dynamic in the notebook.
-
-Tests cover execution, subcycling and light response. Comparison with compiled
-Fortran is outstanding. Review diffs after upstream changes, especially new
-control flow, array indexing, integer arithmetic, precision and conditional
-initialisation. The translator targets these three files and assumes their
-current loop structure. It does not implement general Fortran semantics.
-
-## Tracers and tendency terms
-
-```python
-updated, diag = lite.step(state, env, params, dt=1800.)
-print(updated["fe"], diag["zooexcrphyfe"])
-print(diag["fe_p_expl"], diag["fe_k_loss"])
-```
-
-The first dictionary contains end-of-step tracer concentrations. The second
-includes WOMBAT fields and named local variables that feed tracer updates,
-including indirect dependencies. The converter follows assignments, so new
-local terms enter the output on regeneration. Parameters and environmental
-inputs remain in their input dictionaries. A local name that collides with
-a WOMBAT diagnostic gets the prefix `local_`.
-
-Local values reflect the last assignment in the step. A local that never ran
-is NaN. For shared `p_expl` and `k_loss` use the tracer-specific snapshots
-(e.g. `phy_p_expl` and `fe_k_loss`). The unqualified names retain only the
-last calculation. To reconstruct a budget over multiple ecosystem substeps,
-record each substep separately. Only the existing accumulated rates such
-as `npp3d` are timestep means.
+Tests cover execution, subcycling, forcing, output and a standalone MOCSY
+reference case. Numerical equivalence of the complete ecosystem with compiled
+WOMBAT remains unverified. Review generated equations after changes to
+upstream control flow, indexing, precision or conditional initialisation.
