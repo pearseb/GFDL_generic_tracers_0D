@@ -7,10 +7,13 @@ standard library. Run from the project root with a trusted local checkout of
 
 ## Run a box experiment
 
-Place the two checkouts side by side. From this repository run
+Place this repository, GFDL-generic-tracers and mocsy side by side.
+Install GNU Fortran (tested with gfortran 14 on Linux). From this repository run
 
 ```sh
+git clone --branch gtracers https://github.com/ACCESS-NRI/mocsy.git ../mocsy
 python -m pip install -r requirements.txt
+python -m wombat0d.mocsy ../mocsy
 jupyter lab run_wombat.ipynb
 ```
 
@@ -23,7 +26,44 @@ The shared `run(model, tracers, env, params, dt, nsteps, diagnostics="all")`
 returns an xarray Dataset with time in days. Pass a list to keep selected
 diagnostics or an empty list for tracers only. Each forcing is a scalar or
 an array of nsteps values. Row zero stores the initial state with undefined
-diagnostics. Later rows pair each end state with the preceding interval.
+reaction rates. Later rows pair each end state with the preceding interval.
+
+## Carbonate chemistry
+
+The notebook uses `run(..., carbonate=True)`. The default for existing Python
+scripts remains `carbonate=False` with prescribed fields. Direct `model.step`
+calls still take five prescribed fields. The optional solver calls the actual
+[ACCESS-NRI MOCSY source](https://github.com/ACCESS-NRI/mocsy/tree/ff8fe8cfe76e0a27a439972b4885e2782a0d579a)
+through a small Fortran interface. The notebook builds the library if absent.
+After changing MOCSY, rerun the build command and restart the kernel. Set
+`FC` to a GNU Fortran executable if needed.
+
+```python
+from wombat0d import mocsy
+
+carbon = mocsy.calculate(temp=8., salt=34.5, depth=10., dic=2150e-6,
+                         alk=2300e-6, sil=15e-6, phos=25e-6/16)
+print(carbon["ph"], carbon["pco2"], carbon["omega_ara"])
+```
+
+Following [the FMS defaults](https://github.com/ACCESS-NRI/GFDL-generic-tracers/blob/main/generic_tracers/FMS_ocmip2_co2calc.F90),
+the interface uses potential temperature, practical salinity, concentrations
+in mol/kg (alkalinity in eq/kg), depth in metres, L10 boron, M10 dissociation
+constants, DG fluoride and in situ gas corrections. pCO₂ and fCO₂ are in
+µatm at depth. Latitude defaults to 30°N and atmospheric pressure to 1 atm.
+The driver uses w_zw, NO₃/16 for phosphate, and sil or lite's sio2_surf.
+
+The solver runs before each outer step. CO₂*, carbonate, total hydrogen
+and both saturation states feed the reactions throughout its substeps.
+All 13 carbonate variables are retained even with a reduced reaction list.
+Each row uses that state's concentrations and the upcoming forcing. The
+final state uses the last forcing. MOCSY bicarbonate is hco3. The original
+reaction estimate is local_hco3 in dynamic mode. Carbonate speciation
+does not itself change DIC or alkalinity or introduce air–sea exchange.
+
+The reference test uses a direct call to vars. Its three carbon species sum
+to about 0.00019 µmol/kg above the supplied 2150 µmol/kg DIC. We retain the
+solver values without renormalising them.
 
 ## Generate and test from the terminal
 
@@ -71,9 +111,9 @@ ecosystem subcycling to a single wet cell. Returned diagnostics include
 intermediate fields and the timestep means of accumulated production and
 iron rates. Other fields generally reflect the last substep.
 
-Light attenuation, carbonate chemistry, transport, coupling, sediment processes,
+Light attenuation, transport, coupling, sediment processes,
 and post-loop tracer changes remain outside this prototype.
-Holding optical and carbonate fields fixed suppresses their feedbacks.
+Light is prescribed. Carbonate chemistry is dynamic in the notebook.
 
 Tests cover execution, subcycling and light response. Comparison with compiled
 Fortran is outstanding. Review diffs after upstream changes, especially new
