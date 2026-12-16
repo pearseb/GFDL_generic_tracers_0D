@@ -1,9 +1,31 @@
 # wombat0d
 
 Generate readable Python for the local ecosystem reactions in WOMBAT-lite,
-WOMBAT-mid and WOMBAT-full. This prototype uses only Python 3.10+ and its
+WOMBAT-mid and WOMBAT-full. The converter and generated steps use Python 3.10+ and its
 standard library. Run from the project root with a trusted local checkout of
 [ACCESS-NRI/GFDL-generic-tracers](https://github.com/ACCESS-NRI/GFDL-generic-tracers).
+
+## Run a box experiment
+
+Place the two checkouts side by side. From this repository run
+
+```sh
+python -m pip install -r requirements.txt
+jupyter lab run_wombat.ipynb
+```
+
+[run_wombat.ipynb](run_wombat.ipynb) generates missing modules and runs a
+seven-day WOMBAT-full example. Edit the source path if needed. Change
+`model = full` to `mid` or `lite` and rerun from section 1. The example
+includes plots and optional NetCDF export.
+
+The shared `run(model, tracers, env, params, dt, nsteps, diagnostics="all")`
+returns an xarray Dataset with time in days. Pass a list to keep selected
+diagnostics or an empty list for tracers only. Each forcing is a scalar or
+an array of nsteps values. Row zero stores the initial state with undefined
+diagnostics. Later rows pair each end state with the preceding interval.
+
+## Generate and test from the terminal
 
 ```sh
 python convert.py ../GFDL-generic-tracers
@@ -50,7 +72,7 @@ intermediate fields and the timestep means of accumulated production and
 iron rates. Other fields generally reflect the last substep.
 
 Light attenuation, carbonate chemistry, transport, coupling, sediment processes,
-post-loop tracer changes and the notebook driver remain outside this prototype.
+and post-loop tracer changes remain outside this prototype.
 Holding optical and carbonate fields fixed suppresses their feedbacks.
 
 Tests cover execution, subcycling and light response. Comparison with compiled
