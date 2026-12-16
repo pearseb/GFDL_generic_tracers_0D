@@ -43,8 +43,21 @@ jupyter lab run_wombat.ipynb
 In JupyterLab choose **Run → Run All Cells**. If prompted, use the Python
 kernel from `.venv-wombat`. Section 5 should show an xarray dataset named
 `ds` with **337 time points** (the initial state and 336 half-hour steps).
-Sections 6 and 7 plot biology, iron and carbonate chemistry. Section 8 saves
-NetCDF when you uncomment the export line.
+Section 8 writes `wombat_full.nc`, `wombat_mid.nc` or `wombat_lite.nc`
+automatically. Change the output name before rerunning to keep an older file.
+
+Open [plot_wombat.ipynb](plot_wombat.ipynb) and run all cells. It selects
+the newest `wombat_*.nc` in the working directory. Set `file` explicitly to
+choose another run. Use `diagnostics = 'all'` for complete plots. The notebook
+covers all tracers, carbonate chemistry, plankton rates and quotas, detrital
+sources and losses, and the microbial loop where represented.
+
+The run notebook saves diagnostic sinking speeds (m/day) and grazer carbon
+ingestion and assimilation fractions. Regenerate old output to include these
+fields. [sinking.py](wombat0d/sinking.py) implements the post-reaction
+Fortran speed calculations separately from the converter. It assumes the
+box supplies the surface biomass and local particle composition. Speeds do
+not remove material. Review these equations if upstream sinking changes.
 
 **Next session** — From inside `GFDL_generic_tracers_0D`, run these two commands.
 
